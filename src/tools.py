@@ -7,41 +7,36 @@ import tiktoken
 
 ENCODER = tiktoken.get_encoding("cl100k_base")
 
-@tool
-def get_weather(city: str) -> str:
-    """
-    查询指定城市的实时天气。
-    当用户询问天气情况时，请调用此工具。
-    参数 city: 城市名称（例如："北京", "Guangzhou"）。
-    """
-    try:
-        url = f"https://wttr.in/{city}?format=j1"
-        response = httpx.get(url, timeout=10)
-        data = response.json()
-
-        current = data["current_condition"][0]
-        temp_c = current["temp_C"]
-        desc = current["weatherDesc"][0]["value"]
-        humidity = current["humidity"]
-
-        return f"{city}当前天气：{desc}，气温 {temp_c}℃，湿度 {humidity}%。"
-    except Exception as e:
-        return f"查询天气失败: {str(e)}"
+def create_http_client() -> httpx.AsyncClient:
+    return httpx.AsyncClient(
+        timeout=httpx.Timeout(10.0, connect=5.0),
+        follow_redirects=True,
+        limits=httpx.Limits(max_connections=20, max_keepalive_connections=10),
+    )
 
 
+def create_weather_tool(client: httpx.AsyncClient):
+    @tool
+    async def get_weather(city: str) -> str:
+        """
+        查询指定城市的实时天气。
+        当用户询问天气情况时，请调用此工具。
+        参数 city: 城市名称（例如："北京", "Guangzhou"）。
+        """
+        try:
+            resp = await client.get(f"https://wttr.in/{city}", params={"format": "j1"})
+            resp.raise_for_status()
+            data = resp.json()
+            current = data["current_condition"][0]
+            return (
+                f"{city}当前天气：{current['weatherDesc'][0]['value']}，"
+                f"气温 {current['temp_C']}℃，湿度 {current['humidity']}%。"
+            )
+        except Exception as e:
+            return f"查询天气失败: {e}"
+    return get_weather
 
 
-
-@tool
-def get_weather(city: str) -> str:
-    """查询指定城市的实时天气。"""
-    try:
-        url = f"https://wttr.in/{city}?format=j1"
-        response = httpx.get(url, timeout=10)
-        data = response.json()
-        return f"{city}当前天气：{data['current_condition'][0]['weatherDesc'][0]['value']}，气温 {data['current_condition'][0]['temp_C']}℃。"
-    except Exception as e:
-        return f"查询天气失败: {str(e)}"
 
 
 def create_search_tool(retriever, llm):
@@ -88,4 +83,3 @@ def create_search_tool(retriever, llm):
         return f"【知识库检索与压缩结果】：\n{final_context}"
 
     return search_knowledge_base
-tools = [get_weather]

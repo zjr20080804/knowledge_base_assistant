@@ -6,7 +6,7 @@ from langgraph.graph.message import add_messages
 from langgraph.prebuilt import ToolNode, tools_condition
 
 from src.model import get_llm
-from src.tools import get_weather, create_search_tool
+from src.tools import create_search_tool
 
 CHAT_NODE = "chat_node"
 
@@ -37,9 +37,14 @@ def build_user_message(question: str, image_url: str = "") -> HumanMessage:
     return HumanMessage(content=content)
 
 
-def build_rag_graph(retriever,extra_tools=None):
+def build_rag_graph(retriever,extra_tools=None,weather_tool=None):
+    if weather_tool is None:
+        raise ValueError(
+            "build_rag_graph 需要 weather_tool：先 create_http_client()，"
+            "再在 AsyncExitStack 里传 create_weather_tool(client)"
+        )
     llm = get_llm()
-    tools = [get_weather, create_search_tool(retriever, llm)]
+    tools = [weather_tool, create_search_tool(retriever, llm)]
     if extra_tools:
         tools.extend(extra_tools)
     tool_node = ToolNode(tools)

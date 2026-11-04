@@ -3,6 +3,7 @@ import sys
 import base64
 import asyncio
 import mimetypes
+import httpx
 from contextlib import asynccontextmanager,AsyncExitStack
 from langgraph.checkpoint.redis import AsyncRedisSaver
 from mcp import ClientSession, StdioServerParameters
@@ -13,6 +14,7 @@ from redis import asyncio as aioredis
 
 from src.rag_factory import build_retriever
 from src.rag_graph import build_rag_graph, build_user_message
+from src.tools import create_http_client, create_weather_tool
 
 
 def build_image_data_url(image_path: str) -> str:
@@ -40,6 +42,8 @@ async def prepare_graph():
         ttl={"default_ttl": 1800, "refresh_on_read": True}))
 
 
+        http_client = await stack.enter_async_context(create_http_client())
+
         server_params = StdioServerParameters(command=sys.executable,
         args=["E:\\python\\PythonProject1\\练习\\mcp_step1_files.py"])
         read, write = await stack.enter_async_context(stdio_client(server_params))
@@ -47,7 +51,11 @@ async def prepare_graph():
         await session.initialize()
         mcp_tools = await load_mcp_tools(session)
 
-        graph = build_rag_graph(retriever, extra_tools=mcp_tools).compile(checkpointer=memory)
+        graph = build_rag_graph(
+            retriever,
+            extra_tools=mcp_tools,
+            weather_tool=create_weather_tool(http_client),
+        ).compile(checkpointer=memory)
 
 
         yield graph

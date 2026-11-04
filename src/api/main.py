@@ -1,5 +1,6 @@
 import os
 import sys
+import httpx
 from contextlib import asynccontextmanager,AsyncExitStack
 
 from fastapi import FastAPI
@@ -12,6 +13,7 @@ from langchain_mcp_adapters.tools import load_mcp_tools
 
 from src.rag_factory import build_retriever
 from src.rag_graph import build_rag_graph
+from src.tools import create_http_client, create_weather_tool
 from src.api.routers import chat, health,auth
 from src.config import REDIS_TTL,REDIS_URL
 from src.api.logger import setup_logging,logger
@@ -39,6 +41,8 @@ async def lifespan(app: FastAPI):
         ttl={"default_ttl": 1800, "refresh_on_read": True}))
 
 
+        http_client = await stack.enter_async_context(create_http_client())
+
         server_params = StdioServerParameters(command=sys.executable,
         args=["E:\\python\\PythonProject1\\练习\\mcp_step1_files.py"])
         read, write = await stack.enter_async_context(stdio_client(server_params))
@@ -46,7 +50,11 @@ async def lifespan(app: FastAPI):
         await session.initialize()
         mcp_tools = await load_mcp_tools(session)
 
-        graph = build_rag_graph(retriever,extra_tools=mcp_tools).compile(checkpointer=memory)
+        graph = build_rag_graph(
+            retriever,
+            extra_tools=mcp_tools,
+            weather_tool=create_weather_tool(http_client),
+        ).compile(checkpointer=memory)
 
         app.state.graph = graph
         app.state.retriever = retriever
