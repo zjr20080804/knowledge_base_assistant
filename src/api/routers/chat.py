@@ -11,6 +11,7 @@ from src.api.schemas import ChatRequest, ChatResponse
 from src.api.services.rate_limiter import RateLimiter
 from src.api.logger import logger
 from src.api.exceptions import RagServiceError
+from src.api.services.auth_service import CurrentUser
 from src.rag_graph import CHAT_NODE, build_user_message
 
 router = APIRouter(tags=["chat"])
@@ -34,8 +35,8 @@ def _message_text(content) -> str:
     return "" if content is None else str(content)
 
 
-def _thread_config(session_id: str) -> dict:
-    return {"configurable": {"thread_id": session_id}, "recursion_limit": 20}
+def _thread_config(user: int, session_id: str) -> dict:
+    return {"configurable": {"thread_id": f"{user}:{session_id}"}, "recursion_limit": 20}
 
 
 @router.post("/chat", response_model=ChatResponse)
@@ -43,12 +44,12 @@ async def chat(
     req: ChatRequest,
     graph=Depends(get_graph),
     limiter: RateLimiter = Depends(get_rate_limiter),
-    current_user: str = Depends(get_current_user),
+    current_user: CurrentUser = Depends(get_current_user),
 ) -> ChatResponse:
-    logger.info(f"用户 {current_user} 提出问题  session_id: {req.session_id}")
-    await limiter.check(f"rate_limit:user:{current_user}")
+    logger.info(f"用户 {current_user.username} 提出问题  session_id: {req.session_id}")
+    await limiter.check(f"rate_limit:user:{current_user.id}")
 
-    config = _thread_config(req.session_id)
+    config = _thread_config(current_user.id, req.session_id)
     initial_state = {"messages": [build_user_message(req.question, req.image_url)]}
 
     before = await graph.aget_state(config)
@@ -78,12 +79,12 @@ async def chat_stream(
     request: Request,
     graph=Depends(get_graph),
     limiter: RateLimiter = Depends(get_rate_limiter),
-    current_user: str = Depends(get_current_user),
+    current_user: CurrentUser = Depends(get_current_user),
 ):
-    logger.info(f"用户 {current_user} 发起了流式提问")
-    await limiter.check(f"rate_limit:user:{current_user}")
+    logger.info(f"用户 {current_user.username} 发起了流式提问")
+    await limiter.check(f"rate_limit:user:{current_user.id}")
 
-    config = _thread_config(req.session_id)
+    config = _thread_config(current_user.id, req.session_id)
     initial_state = {"messages": [build_user_message(req.question, req.image_url)]}
 
     async def event_generator():

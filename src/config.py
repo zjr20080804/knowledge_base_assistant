@@ -34,9 +34,15 @@ class Settings(BaseSettings):
     REDIS_URL: str = "redis://localhost:6379/0"
     REDIS_TTL: int = 1800
 
+    DATABASE_URL: str = "postgresql+asyncpg://postgres:postgres@127.0.0.1:5432/postgres"
+    DB_SSL: bool = False
+
     JWT_SECRET_KEY: str = "super-secret-key-change-me-in-production"
     JWT_ALGORITHM: str = "HS256"
-    JWT_EXPIRE_MINUTES: int = 60
+    JWT_ISSUER: str = "kb-assistant"
+    JWT_AUDIENCE: str = "kb-web"
+    ACCESS_TOKEN_MINUTES: int = 30
+    REFRESH_TOKEN_DAYS: int = 7
 
     @property
     def data_dir(self) -> Path:
@@ -70,6 +76,12 @@ knowledge_dir = settings.knowledge_dir
 REDIS_URL = settings.REDIS_URL
 REDIS_TTL = settings.REDIS_TTL
 
+DATABASE_URL = settings.DATABASE_URL
+DB_SSL = settings.DB_SSL
+
 JWT_SECRET_KEY = settings.JWT_SECRET_KEY
 JWT_ALGORITHM = settings.JWT_ALGORITHM
-JWT_EXPIRE_MINUTES = settings.JWT_EXPIRE_MINUTES
+JWT_ISSUER = settings.JWT_ISSUER
+JWT_AUDIENCE = settings.JWT_AUDIENCE
+ACCESS_TOKEN_MINUTES = settings.ACCESS_TOKEN_MINUTES
+REFRESH_TOKEN_DAYS = settings.REFRESH_TOKEN_DAYS

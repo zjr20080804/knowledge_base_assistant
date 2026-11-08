@@ -15,7 +15,7 @@ from src.rag_factory import build_retriever
 from src.rag_graph import build_rag_graph
 from src.tools import create_http_client, create_weather_tool
 from src.api.routers import chat, health,auth
-from src.config import REDIS_TTL,REDIS_URL
+from src.config import JWT_SECRET_KEY,REDIS_TTL,REDIS_URL
 from src.api.logger import setup_logging,logger
 from src.api.exceptions import AppError
 from src.api.error_handlers import app_error_handler,unhandled_exception_handler
@@ -26,6 +26,9 @@ async def lifespan(app: FastAPI):
         logger.info("=" * 60)
         logger.info("🚀 正在启动知识库问答服务...")
         logger.info("=" * 60)
+
+        if JWT_SECRET_KEY == "super-secret-key-change-me-in-production":
+            logger.warning("[lifespan] JWT_SECRET_KEY 仍是默认值，生产环境必须更换")
 
         logger.info("[lifespan] 加载文档...")
         retriever,chunks= build_retriever()

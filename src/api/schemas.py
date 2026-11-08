@@ -48,6 +48,33 @@ class ChatResponse(BaseModel):
     description="是否调用了工具")
 
 
+class LoginRequest(BaseModel):
+    username: str = Field(
+        ...,
+        min_length=2,
+        max_length=64,
+        pattern=r"^[A-Za-z0-9_\u4e00-\u9fa5-]+$",
+        description="用户名",
+    )
+    password: str = Field(
+        ...,
+        min_length=8,
+        max_length=128,
+        description="密码(最短8位)",
+    )
+
+
+class TokenResponse(BaseModel):
+    access_token: str
+    refresh_token: str
+    token_type: str = "bearer"
+    expires_in: int
+
+
+class RefreshRequest(BaseModel):
+    refresh_token: str
+
+
 class HealthResponse(BaseModel):
 
     status: str = Field(

@@ -1,10 +1,13 @@
 from typing import Any
 
 from fastapi import Request, Depends
-
-from src.api.services.rate_limiter import RateLimiter
-from src.api.services.auth_service import AuthError, AuthService
 from fastapi.security import HTTPBearer,HTTPAuthorizationCredentials
+
+from src.database import AsyncSessionLocal
+from sqlalchemy.ext.asyncio import AsyncSession
+from src.api.services.rate_limiter import RateLimiter
+from src.api.services.auth_service import AuthError, AuthService, CurrentUser
+
 
 
 
@@ -21,7 +24,11 @@ security = HTTPBearer(auto_error=False)
 
 async def get_current_user(
     credentials: HTTPAuthorizationCredentials | None = Depends(security),
-) -> str:
+) -> CurrentUser:
     if credentials is None:
         raise AuthError("缺少 Authorization: Bearer <token>")
     return AuthService.verify_token(credentials.credentials)
+
+async def get_db() -> AsyncSession:
+    async with AsyncSessionLocal() as session:
+        yield session

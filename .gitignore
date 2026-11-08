@@ -28,6 +28,7 @@ test7.py
 test8.py
 test_raga.py
 test_vision.py
+test_sqlalchemy
 test_data
 main_vision_rag.py
 logs/
