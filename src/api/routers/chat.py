@@ -6,12 +6,17 @@ from langchain_core.messages import AIMessage
 from fastapi import APIRouter, Depends, Request
 from fastapi.responses import StreamingResponse
 
-from src.api.deps import get_graph, get_rate_limiter, get_current_user
+from sqlalchemy.ext.asyncio import AsyncSession
+
+from src.api.deps import get_db, get_graph, get_rate_limiter, get_current_user
 from src.api.schemas import ChatRequest, ChatResponse
+from src.api.services.chat_service import get_or_create_session, save_messages
 from src.api.services.rate_limiter import RateLimiter
 from src.api.logger import logger
 from src.api.exceptions import RagServiceError
 from src.api.services.auth_service import CurrentUser
+from src.database import AsyncSessionLocal
+from src.model import ChatSession
 from src.rag_graph import CHAT_NODE, build_user_message
 
 router = APIRouter(tags=["chat"])
@@ -45,9 +50,13 @@ async def chat(
     graph=Depends(get_graph),
     limiter: RateLimiter = Depends(get_rate_limiter),
     current_user: CurrentUser = Depends(get_current_user),
+    db: AsyncSession = Depends(get_db),
 ) -> ChatResponse:
     logger.info(f"用户 {current_user.username} 提出问题  session_id: {req.session_id}")
     await limiter.check(f"rate_limit:user:{current_user.id}")
+
+    session = await get_or_create_session(db, current_user.id, req.session_id, req.question)
+    await db.commit()
 
     config = _thread_config(current_user.id, req.session_id)
     initial_state = {"messages": [build_user_message(req.question, req.image_url)]}
@@ -65,6 +74,10 @@ async def chat(
 
     messages = result["messages"]
     new_messages = messages[n_before:]
+
+    await save_messages(db, session, new_messages)
+    await db.commit()
+
     has_tool_call = any(m.type == "tool" for m in new_messages)
 
     return ChatResponse(
@@ -80,12 +93,20 @@ async def chat_stream(
     graph=Depends(get_graph),
     limiter: RateLimiter = Depends(get_rate_limiter),
     current_user: CurrentUser = Depends(get_current_user),
+    db: AsyncSession = Depends(get_db),
 ):
     logger.info(f"用户 {current_user.username} 发起了流式提问")
     await limiter.check(f"rate_limit:user:{current_user.id}")
 
+    session = await get_or_create_session(db, current_user.id, req.session_id, req.question)
+    await db.commit()
+    session_id = session.id
+
     config = _thread_config(current_user.id, req.session_id)
     initial_state = {"messages": [build_user_message(req.question, req.image_url)]}
+
+    before = await graph.aget_state(config)
+    n_before = len((before.values or {}).get("messages") or []) if before else 0
 
     async def event_generator():
         emitted = 0
@@ -108,6 +129,17 @@ async def chat_stream(
                     return
                 emitted += 1
                 yield _sse({"type": "delta", "content": text})
+
+            try:
+                state = await graph.aget_state(config)
+                saved = (state.values.get("messages") or [])[n_before:] if state else []
+                async with AsyncSessionLocal() as db2:
+                    db_session = await db2.get(ChatSession, session_id)
+                    if db_session is not None:
+                        await save_messages(db2, db_session, saved)
+                        await db2.commit()
+            except Exception:
+                logger.exception(f"流式入库失败 session_id={req.session_id}")
 
             if emitted == 0:
                 logger.warning(
