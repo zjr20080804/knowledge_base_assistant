@@ -1,13 +1,24 @@
+import asyncio
 from datetime import datetime, timezone
 
-from langchain_core.messages import AIMessage, BaseMessage, HumanMessage, ToolMessage
+from langchain_core.messages import (
+    AIMessage,
+    BaseMessage,
+    HumanMessage,
+    SystemMessage,
+    ToolMessage,
+)
 from sqlalchemy import select
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from src.api.logger import logger
 from src.model import ChatMessage, ChatSession
 
 TITLE_MAX_LEN = 30
+HISTORY_LIMIT = 20
+SAVE_RETRIES = 3
+SAVE_RETRY_DELAY = 0.2
 
 
 def _message_text(content) -> str:
@@ -56,6 +67,21 @@ def _to_row(session_id: int, message: BaseMessage) -> ChatMessage:
     )
 
 
+def _to_message(row: ChatMessage) -> BaseMessage:
+    extra = row.extra or {}
+
+    if row.role == "ai":
+        return AIMessage(content=row.content, tool_calls=extra.get("tool_calls") or [])
+    if row.role == "tool":
+        return ToolMessage(
+            content=row.content,
+            tool_call_id=extra.get("tool_call_id", ""),
+        )
+    if row.role == "system":
+        return SystemMessage(content=row.content)
+    return HumanMessage(content=row.content)
+
+
 async def get_or_create_session(
     db: AsyncSession, user_id: int, session_key: str, first_question: str
 ) -> ChatSession:
@@ -82,6 +108,28 @@ async def get_or_create_session(
     return session
 
 
+async def load_messages(
+    db: AsyncSession, session_id: int, limit: int = HISTORY_LIMIT
+) -> list[BaseMessage]:
+    if limit <= 0:
+        return []
+
+    rows = (
+        await db.execute(
+            select(ChatMessage)
+            .where(ChatMessage.session_id == session_id)
+            .order_by(ChatMessage.id.desc())
+            .limit(limit)
+        )
+    ).scalars().all()
+
+    messages = [_to_message(row) for row in reversed(rows)]
+    while messages and isinstance(messages[0], ToolMessage):
+        messages.pop(0)
+
+    return messages
+
+
 async def save_messages(db: AsyncSession, session: ChatSession, messages) -> int:
     if not messages:
         return 0
@@ -91,3 +139,37 @@ async def save_messages(db: AsyncSession, session: ChatSession, messages) -> int
     session.updated_at = datetime.now(timezone.utc)
     await db.flush()
     return len(rows)
+
+
+async def save_turn(
+    db: AsyncSession,
+    session_id: int,
+    messages,
+    retries: int = SAVE_RETRIES,
+) -> int:
+    if not messages:
+        return 0
+
+    for attempt in range(1, retries + 1):
+        try:
+            session = await db.get(ChatSession, session_id)
+            if session is None:
+                logger.warning(f"会话不存在，跳过入库 session_id={session_id}")
+                return 0
+
+            count = await save_messages(db, session, messages)
+            await db.commit()
+            return count
+        except Exception:
+            await db.rollback()
+            if attempt >= retries:
+                logger.exception(
+                    f"消息入库失败（已重试 {retries} 次）session_id={session_id}"
+                )
+                return 0
+            logger.warning(
+                f"消息入库失败，第 {attempt} 次重试 session_id={session_id}"
+            )
+            await asyncio.sleep(SAVE_RETRY_DELAY * attempt)
+
+    return 0

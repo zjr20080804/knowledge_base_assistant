@@ -10,13 +10,12 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from src.api.deps import get_db, get_graph, get_rate_limiter, get_current_user
 from src.api.schemas import ChatRequest, ChatResponse
-from src.api.services.chat_service import get_or_create_session, save_messages
+from src.api.services.chat_service import get_or_create_session, load_messages, save_turn
 from src.api.services.rate_limiter import RateLimiter
 from src.api.logger import logger
 from src.api.exceptions import RagServiceError
 from src.api.services.auth_service import CurrentUser
 from src.database import AsyncSessionLocal
-from src.model import ChatSession
 from src.rag_graph import CHAT_NODE, build_user_message
 
 router = APIRouter(tags=["chat"])
@@ -44,6 +43,25 @@ def _thread_config(user: int, session_id: str) -> dict:
     return {"configurable": {"thread_id": f"{user}:{session_id}"}, "recursion_limit": 20}
 
 
+async def _prepare_turn(graph, db, session, config: dict, question: str, image_url):
+    state = await graph.aget_state(config)
+    existing = []
+    if state and state.values:
+        existing = state.values.get("messages") or []
+
+    user_message = build_user_message(question, image_url)
+
+    if existing:
+        return {"messages": [user_message]}, len(existing)
+
+    history = await load_messages(db, session.id)
+    if history:
+        logger.info(
+            f"Redis 无状态，从 PG 回填 {len(history)} 条历史 session_id={session.session_key}"
+        )
+    return {"messages": history + [user_message]}, len(history)
+
+
 @router.post("/chat", response_model=ChatResponse)
 async def chat(
     req: ChatRequest,
@@ -59,10 +77,9 @@ async def chat(
     await db.commit()
 
     config = _thread_config(current_user.id, req.session_id)
-    initial_state = {"messages": [build_user_message(req.question, req.image_url)]}
-
-    before = await graph.aget_state(config)
-    n_before = len((before.values or {}).get("messages") or []) if before else 0
+    initial_state, n_before = await _prepare_turn(
+        graph, db, session, config, req.question, req.image_url
+    )
 
     try:
         result = await asyncio.wait_for(
@@ -75,8 +92,7 @@ async def chat(
     messages = result["messages"]
     new_messages = messages[n_before:]
 
-    await save_messages(db, session, new_messages)
-    await db.commit()
+    await save_turn(db, session.id, new_messages)
 
     has_tool_call = any(m.type == "tool" for m in new_messages)
 
@@ -103,10 +119,9 @@ async def chat_stream(
     session_id = session.id
 
     config = _thread_config(current_user.id, req.session_id)
-    initial_state = {"messages": [build_user_message(req.question, req.image_url)]}
-
-    before = await graph.aget_state(config)
-    n_before = len((before.values or {}).get("messages") or []) if before else 0
+    initial_state, n_before = await _prepare_turn(
+        graph, db, session, config, req.question, req.image_url
+    )
 
     async def event_generator():
         emitted = 0
@@ -134,10 +149,7 @@ async def chat_stream(
                 state = await graph.aget_state(config)
                 saved = (state.values.get("messages") or [])[n_before:] if state else []
                 async with AsyncSessionLocal() as db2:
-                    db_session = await db2.get(ChatSession, session_id)
-                    if db_session is not None:
-                        await save_messages(db2, db_session, saved)
-                        await db2.commit()
+                    await save_turn(db2, session_id, saved)
             except Exception:
                 logger.exception(f"流式入库失败 session_id={req.session_id}")
 
