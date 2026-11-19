@@ -15,10 +15,16 @@ from src.rag_factory import build_retriever
 from src.rag_graph import build_rag_graph
 from src.tools import create_http_client, create_weather_tool
 from src.api.routers import chat, health,auth
-from src.config import JWT_SECRET_KEY,REDIS_TTL,REDIS_URL
+from src.config import JWT_SECRET_KEY,REDIS_TTL,REDIS_URL,root_dir
 from src.api.logger import setup_logging,logger
 from src.api.exceptions import AppError
 from src.api.error_handlers import app_error_handler,unhandled_exception_handler
+
+# MCP 文件服务器：默认取仓库内的 mcp/files_server.py，可用环境变量覆盖。
+# 不再写死 E:\python\PythonProject1\练习\... 这种只在本机存在的绝对路径。
+MCP_FILES_SERVER = os.getenv("MCP_FILES_SERVER", str(root_dir / "mcp" / "files_server.py"))
+MCP_FILES_ROOT = os.getenv("MCP_FILES_ROOT", str(root_dir))
+
 setup_logging()
 @asynccontextmanager
 async def lifespan(app: FastAPI):
@@ -46,8 +52,19 @@ async def lifespan(app: FastAPI):
 
         http_client = await stack.enter_async_context(create_http_client())
 
-        server_params = StdioServerParameters(command=sys.executable,
-        args=["E:\\python\\PythonProject1\\练习\\mcp_step1_files.py"])
+        if not os.path.exists(MCP_FILES_SERVER):
+            # 启动就失败，比跑到一半才报错好一百倍
+            raise RuntimeError(
+                f"找不到 MCP 文件服务器：{MCP_FILES_SERVER}\n"
+                f"可以用环境变量 MCP_FILES_SERVER 指定路径，沙箱根用 MCP_FILES_ROOT 指定。"
+            )
+
+        server_params = StdioServerParameters(
+            command=sys.executable,
+            args=[MCP_FILES_SERVER],
+            # 把沙箱根传给子进程，否则它不知道允许访问哪里
+            env={**os.environ, "MCP_FILES_ROOT": MCP_FILES_ROOT},
+        )
         read, write = await stack.enter_async_context(stdio_client(server_params))
         session = await stack.enter_async_context(ClientSession(read, write))
         await session.initialize()

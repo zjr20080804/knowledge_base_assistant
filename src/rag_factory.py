@@ -1,11 +1,28 @@
 import os
+import re
 
 from langchain_community.retrievers import BM25Retriever
 
-from src.config import Retrieval_k, vectorstore_dir
-from src.loader_splitter import load_split
+from src.config import (
+    ENABLE_RERANK,
+    Retrieval_k,
+    VECTOR_BACKEND,
+    VECTOR_DB_URL,
+    VECTOR_TABLE,
+    rerank_model_dir,
+    vectorstore_dir,
+)
 from src.embedding import create_vectorstore, load_vectorstore
+from src.loader_splitter import load_split
+from src.model import embeddings
+from src.retrieval.pg_vector import PgVectorRetriever
+from src.retrieval.rerank import RerankRetriever
 
+
+def zh_bigram_tokens(text: str) -> list[str]:
+    """中文没有空格，用二字组当 token，避免 BM25 把整句当一个词。"""
+    text = re.sub(r"\s+", "", text)
+    return [text[i:i + 2] for i in range(len(text) - 1)]
 
 
 def hybrid_retrieve(question, vector_retriever, bm25_retriever, k: int = 6, rrf_k: int = 60):
@@ -24,32 +41,61 @@ def hybrid_retrieve(question, vector_retriever, bm25_retriever, k: int = 6, rrf_
 
 class HybridRetriever:
 
-    def __init__(self, vector_retriever, bm25_retriever):
+    def __init__(self, vector_retriever, bm25_retriever, k: int = 6, rrf_k: int = 60):
         self.vector_retriever = vector_retriever
         self.bm25_retriever = bm25_retriever
+        self.k = k
+        self.rrf_k = rrf_k
 
     def invoke(self, question):
-        return hybrid_retrieve(question, self.vector_retriever, self.bm25_retriever)
+        return hybrid_retrieve(
+            question, self.vector_retriever, self.bm25_retriever,
+            k=self.k, rrf_k=self.rrf_k,
+        )
 
+    def retrieve(self, question, k: int):
+        """给重排用：多召回一些候选。"""
+        return hybrid_retrieve(
+            question, self.vector_retriever, self.bm25_retriever,
+            k=k, rrf_k=self.rrf_k,
+        )
 
 
 def build_retriever():
     print("[factory] 加载文档...")
     chunks = load_split()
 
-    print("[factory] 加载/创建向量库...")
-    if not os.path.exists(vectorstore_dir):
-        print("  首次运行，正在创建向量库...")
-        vectorstore = create_vectorstore(chunks)
+    if VECTOR_BACKEND == "pg":
+        print(f"[factory] 使用 pgvector: {VECTOR_TABLE}")
+        vector_retriever = PgVectorRetriever(
+            conninfo=VECTOR_DB_URL,
+            embeddings=embeddings(),
+            table=VECTOR_TABLE,
+            k=Retrieval_k,
+        )
     else:
-        print("  加载已有向量库...")
-        vectorstore = load_vectorstore()
+        print("[factory] 加载/创建 Chroma 向量库...")
+        if not os.path.exists(vectorstore_dir):
+            print("  首次运行，正在创建向量库...")
+            vectorstore = create_vectorstore(chunks)
+        else:
+            print("  加载已有向量库...")
+            vectorstore = load_vectorstore()
+        vector_retriever = vectorstore.as_retriever(search_kwargs={"k": Retrieval_k})
 
-    vectorstore_retriever = vectorstore.as_retriever(search_kwargs={"k": Retrieval_k})
-    bm25_retriever = BM25Retriever.from_documents(chunks)
+    bm25_retriever = BM25Retriever.from_documents(chunks, preprocess_func=zh_bigram_tokens)
     bm25_retriever.k = Retrieval_k
 
-    retriever = HybridRetriever(vectorstore_retriever, bm25_retriever)
-    print("[factory] retriever 构建完成")
+    retriever = HybridRetriever(vector_retriever, bm25_retriever, k=Retrieval_k)
 
+    if ENABLE_RERANK:
+        print("[factory] 启用重排")
+        retriever = RerankRetriever(
+            retriever,
+            model_path=str(rerank_model_dir),
+            candidates=Retrieval_k * 3,
+            k=Retrieval_k,
+        )
+
+    print("[factory] retriever 构建完成")
     return retriever, chunks

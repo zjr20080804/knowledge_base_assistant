@@ -5,12 +5,39 @@ services:
     ports:
       - "6379:6379"
     restart: always
+    healthcheck:
+      test: ["CMD", "redis-cli", "ping"]
+      interval: 5s
+      timeout: 3s
+      retries: 5
+
+  pgvector:
+    image: pgvector/pgvector:pg16
+    container_name: pgvector-learn
+    ports:
+      # 宿主机 5433 -> 容器内 5432（宿主机 5432 被本机 PostgreSQL 占用）
+      - "5433:5432"
+    environment:
+      POSTGRES_PASSWORD: 408191
+      # 只在数据卷为空时生效；现有卷里已经有 rag_learning 和 kb
+      POSTGRES_DB: rag_learning
+    volumes:
+      - pgvector_data:/var/lib/postgresql/data
+    restart: unless-stopped
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U postgres"]
+      interval: 5s
+      timeout: 3s
+      retries: 10
 
   app:
     build: .
     container_name: kb-app
     depends_on:
-      - redis
+      redis:
+        condition: service_healthy
+      pgvector:
+        condition: service_healthy
     ports:
       - "8000:8000"
     environment:
@@ -18,8 +45,25 @@ services:
       - LANGSMITH_PROJECT=kb-assistant
       - JWT_SECRET_KEY=${JWT_SECRET_KEY:-super-secret-key-change_me}
       - DEBUG=false
+      # 容器之间用服务名 + 容器内端口，不经过宿主机
+      - DATABASE_URL=postgresql+asyncpg://postgres:408191@pgvector:5432/kb
+      - VECTOR_DB_URL=postgresql://postgres:408191@pgvector:5432/kb
+      - VECTOR_BACKEND=pg
+      - VECTOR_TABLE=kb_chunks_app
+      - ENABLE_RERANK=false
     volumes:
       - ./data:/app/data
       - ./chroma_db:/app/chroma_db
     env_file:
       - ./.env
+    healthcheck:
+      test: ["CMD", "python", "-c", "import urllib.request; urllib.request.urlopen('http://127.0.0.1:8000/health')"]
+      interval: 10s
+      timeout: 3s
+      retries: 6
+      start_period: 60s
+
+volumes:
+  # 复用现有的命名卷，避免把学习数据/应用数据建成新卷
+  pgvector_data:
+    external: true

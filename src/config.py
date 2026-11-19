@@ -34,8 +34,13 @@ class Settings(BaseSettings):
     REDIS_URL: str = "redis://localhost:6379/0"
     REDIS_TTL: int = 1800
 
-    DATABASE_URL: str = "postgresql+asyncpg://postgres:postgres@127.0.0.1:5432/postgres"
+    DATABASE_URL: str = "postgresql+asyncpg://postgres:postgres@127.0.0.1:5433/kb"
     DB_SSL: bool = False
+
+    VECTOR_BACKEND: str = "pg"
+    VECTOR_DB_URL: str = "postgresql://postgres:408191@127.0.0.1:5433/kb"
+    VECTOR_TABLE: str = "kb_chunks_app"
+    ENABLE_RERANK: bool = False
 
     JWT_SECRET_KEY: str = "super-secret-key-change-me-in-production"
     JWT_ALGORITHM: str = "HS256"
@@ -55,6 +60,10 @@ class Settings(BaseSettings):
     @property
     def knowledge_dir(self) -> Path:
         return self.data_dir / "knowledge"
+
+    @property
+    def rerank_model_dir(self) -> Path:
+        return root_dir / "local_reranker"
 
 
 
@@ -78,6 +87,13 @@ REDIS_TTL = settings.REDIS_TTL
 
 DATABASE_URL = settings.DATABASE_URL
 DB_SSL = settings.DB_SSL
+
+VECTOR_BACKEND = settings.VECTOR_BACKEND
+VECTOR_DB_URL = settings.VECTOR_DB_URL
+VECTOR_TABLE = settings.VECTOR_TABLE
+ENABLE_RERANK = settings.ENABLE_RERANK
+
+rerank_model_dir = settings.rerank_model_dir
 
 JWT_SECRET_KEY = settings.JWT_SECRET_KEY
 JWT_ALGORITHM = settings.JWT_ALGORITHM
