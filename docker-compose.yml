@@ -79,7 +79,8 @@ services:
         max-file: "3"
     environment:
       - REDIS_URL=redis://redis:6379/0
-      - LANGSMITH_PROJECT=kb-assistant
+      # 值只在 .env 维护一处；这里只声明“容器需要它”
+      - LANGSMITH_PROJECT=${LANGSMITH_PROJECT:-kb-assistant}
       - JWT_SECRET_KEY=${JWT_SECRET_KEY:?JWT_SECRET_KEY 未设置}
       - DEBUG=false
       # 容器之间用服务名 + 容器内端口，不经过宿主机
@@ -98,7 +99,9 @@ services:
     env_file:
       - ./.env
     healthcheck:
-      test: ["CMD", "python", "-c", "import urllib.request; urllib.request.urlopen('http://127.0.0.1:8000/health')"]
+      # 打 /ready 而不是 /health：前者会检查 Redis 和 Postgres，
+      # 后者只证明进程还能响应（永远 200），会让 depends_on 形同虚设
+      test: ["CMD", "python", "-c", "import urllib.request; urllib.request.urlopen('http://127.0.0.1:8000/ready')"]
       interval: 10s
       timeout: 3s
       retries: 6
