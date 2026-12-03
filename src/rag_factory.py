@@ -89,6 +89,12 @@ def build_retriever():
     retriever = HybridRetriever(vector_retriever, bm25_retriever, k=Retrieval_k)
 
     if ENABLE_RERANK:
+        # 启动时校验模型是否真的在，避免“启动成功、首个请求才 500”的假健康
+        if not os.path.exists(os.path.join(str(rerank_model_dir), "config.json")):
+            raise RuntimeError(
+                f"ENABLE_RERANK=true 但重排模型不存在: {rerank_model_dir}"
+                "（请用 WITH_RERANK=true 构建镜像，或挂载模型目录）"
+            )
         print("[factory] 启用重排")
         retriever = RerankRetriever(
             retriever,

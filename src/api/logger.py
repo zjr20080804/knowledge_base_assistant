@@ -34,7 +34,8 @@ def setup_logging(level: int = logging.INFO):
     root_logger.addHandler(console_handler)
     root_logger.addHandler(file_handler)
 
-    logging.getLogger("uvicorn.access").setLevel(logging.WARNING)
+    # 保留访问日志，便于排查“请求到底有没有进来”
+    logging.getLogger("uvicorn.access").setLevel(logging.INFO)
     logging.getLogger("httpx").setLevel(logging.WARNING)
 
 

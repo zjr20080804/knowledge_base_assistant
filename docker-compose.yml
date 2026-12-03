@@ -1,10 +1,20 @@
 services:
   redis:
-    image: redis:latest
+    image: redis:7.4
     container_name: kb-redis
     ports:
-      - "6379:6379"
+      # 只绑本机回环：局域网/公网无法直连 Redis
+      - "127.0.0.1:6379:6379"
     restart: always
+    deploy:
+      resources:
+        limits:
+          memory: 512M
+    logging:
+      driver: json-file
+      options:
+        max-size: "10m"
+        max-file: "3"
     healthcheck:
       test: ["CMD", "redis-cli", "ping"]
       interval: 5s
@@ -16,14 +26,26 @@ services:
     container_name: pgvector-learn
     ports:
       # 宿主机 5433 -> 容器内 5432（宿主机 5432 被本机 PostgreSQL 占用）
-      - "5433:5432"
+      # 只绑回环：外部无法直连数据库
+      - "127.0.0.1:5433:5432"
     environment:
-      POSTGRES_PASSWORD: 408191
+      # 密码来自 .env（POSTGRES_PASSWORD），缺失则启动失败
+      # 注意：只在数据卷为空时生效；已有卷需要手动 ALTER USER 改密码
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:?POSTGRES_PASSWORD 未设置}
       # 只在数据卷为空时生效；现有卷里已经有 rag_learning 和 kb
       POSTGRES_DB: rag_learning
     volumes:
       - pgvector_data:/var/lib/postgresql/data
     restart: unless-stopped
+    deploy:
+      resources:
+        limits:
+          memory: 1G
+    logging:
+      driver: json-file
+      options:
+        max-size: "10m"
+        max-file: "3"
     healthcheck:
       test: ["CMD-SHELL", "pg_isready -U postgres"]
       interval: 5s
@@ -31,7 +53,12 @@ services:
       retries: 10
 
   app:
-    build: .
+    build:
+      context: .
+      # 需要重排模型时：docker compose build --build-arg WITH_RERANK=true
+      args:
+        WITH_RERANK: ${WITH_RERANK:-false}
+    image: ghcr.io/zjr20080804/demo:0.1.0
     container_name: kb-app
     depends_on:
       redis:
@@ -40,20 +67,34 @@ services:
         condition: service_healthy
     ports:
       - "8000:8000"
+    restart: unless-stopped
+    deploy:
+      resources:
+        limits:
+          memory: 4G
+    logging:
+      driver: json-file
+      options:
+        max-size: "10m"
+        max-file: "3"
     environment:
       - REDIS_URL=redis://redis:6379/0
       - LANGSMITH_PROJECT=kb-assistant
-      - JWT_SECRET_KEY=${JWT_SECRET_KEY:-super-secret-key-change_me}
+      - JWT_SECRET_KEY=${JWT_SECRET_KEY:?JWT_SECRET_KEY 未设置}
       - DEBUG=false
       # 容器之间用服务名 + 容器内端口，不经过宿主机
-      - DATABASE_URL=postgresql+asyncpg://postgres:408191@pgvector:5432/kb
-      - VECTOR_DB_URL=postgresql://postgres:408191@pgvector:5432/kb
+      - DATABASE_URL=postgresql+asyncpg://postgres:${POSTGRES_PASSWORD:?POSTGRES_PASSWORD 未设置}@pgvector:5432/kb
+      - VECTOR_DB_URL=postgresql://postgres:${POSTGRES_PASSWORD:?POSTGRES_PASSWORD 未设置}@pgvector:5432/kb
       - VECTOR_BACKEND=pg
       - VECTOR_TABLE=kb_chunks_app
       - ENABLE_RERANK=false
     volumes:
       - ./data:/app/data
       - ./chroma_db:/app/chroma_db
+      # 日志落盘：容器删除后仍保留在宿主机 ./logs
+      - ./logs:/app/logs
+      # 时区跟随宿主机，避免日志时间差 8 小时
+      - /etc/localtime:/etc/localtime:ro
     env_file:
       - ./.env
     healthcheck:
@@ -65,5 +106,6 @@ services:
 
 volumes:
   # 复用现有的命名卷，避免把学习数据/应用数据建成新卷
+  # 新机器首次部署前必须先执行：docker volume create demo_pgvector_data
   pgvector_data:
     external: true
