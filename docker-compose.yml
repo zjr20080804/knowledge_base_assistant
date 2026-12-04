@@ -75,6 +75,8 @@ services:
       options:
         max-size: "10m"
         max-file: "3"
+    # 迁移：从空库到最新，一条命令即可
+    # 3cf002748ca1 是重建的真基线（create_table），取代了早期“基于已有库”的 ALTER 迁移
     command: ["alembic", "upgrade", "head"]
 
   app:

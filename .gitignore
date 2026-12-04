@@ -36,3 +36,4 @@ local_reranker/
 local_model/
 MessageHistory.py
 RedisHistory
+kb_backup.sql
