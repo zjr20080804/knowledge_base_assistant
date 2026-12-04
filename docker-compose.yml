@@ -1,10 +1,15 @@
 services:
   redis:
-    image: redis:7.4
+    # Redis Stack = Redis + RediSearch + RedisJSON
+    # LangGraph 的 AsyncRedisSaver（经 redisvl）依赖 FT.* 命令，普通 redis 镜像没有
+    image: redis/redis-stack-server:7.2.0-v10
     container_name: kb-redis
     ports:
       # 只绑本机回环：局域网/公网无法直连 Redis
       - "127.0.0.1:6379:6379"
+    volumes:
+      # 持久化：Redis Stack 默认往 /data 写 RDB 快照，不挂卷则重建即丢
+      - redis_data:/data
     restart: always
     deploy:
       resources:
@@ -32,8 +37,8 @@ services:
       # 密码来自 .env（POSTGRES_PASSWORD），缺失则启动失败
       # 注意：只在数据卷为空时生效；已有卷需要手动 ALTER USER 改密码
       POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:?POSTGRES_PASSWORD 未设置}
-      # 只在数据卷为空时生效；现有卷里已经有 rag_learning 和 kb
-      POSTGRES_DB: rag_learning
+      # 只在数据卷为空时生效：新卷会自动建这个库，与 DATABASE_URL 里的 /kb 对应
+      POSTGRES_DB: kb
     volumes:
       - pgvector_data:/var/lib/postgresql/data
     restart: unless-stopped
@@ -51,20 +56,44 @@ services:
       interval: 5s
       timeout: 3s
       retries: 10
+      # 首次 initdb + 初始化脚本可能超过 50 秒，给足启动宽限期
+      start_period: 30s
+
+  # 一次性任务：跑完退出（退出码 0），app 才会启动
+  # 复用 app 的镜像，只是换掉 command；不额外引入镜像
+  migrate:
+    image: ghcr.io/zjr20080804/demo:0.1.0
+    container_name: kb-migrate
+    depends_on:
+      pgvector:
+        condition: service_healthy
+    environment:
+      # 容器内必须用服务名 + 容器端口；不能沿用 .env 里的 127.0.0.1:5433
+      - DATABASE_URL=postgresql+asyncpg://postgres:${POSTGRES_PASSWORD:?POSTGRES_PASSWORD 未设置}@pgvector:5432/kb
+    logging:
+      driver: json-file
+      options:
+        max-size: "10m"
+        max-file: "3"
+    command: ["alembic", "upgrade", "head"]
 
   app:
     build:
       context: .
-      # 需要重排模型时：docker compose build --build-arg WITH_RERANK=true
-      args:
-        WITH_RERANK: ${WITH_RERANK:-false}
     image: ghcr.io/zjr20080804/demo:0.1.0
     container_name: kb-app
+    # init：注入 tini 当 PID 1，回收 MCP 子进程的僵尸并转发信号
+    init: true
+    # 默认 docker stop 只等 10 秒，RAG 服务收尾（在途请求/连接池/MCP 子进程）常不够
+    stop_grace_period: 30s
     depends_on:
       redis:
         condition: service_healthy
       pgvector:
         condition: service_healthy
+      migrate:
+        # 迁移成功（退出码 0）后才启动应用
+        condition: service_completed_successfully
     ports:
       - "8000:8000"
     restart: unless-stopped
@@ -77,12 +106,18 @@ services:
       options:
         max-size: "10m"
         max-file: "3"
+    # 只注入应用真正需要的变量（不再整份 env_file 灌进去）
+    # 注意：POSTGRES_PASSWORD、VECTOR_DB_URL(宿主视角) 等不再进入 app 容器
     environment:
       - REDIS_URL=redis://redis:6379/0
-      # 值只在 .env 维护一处；这里只声明“容器需要它”
       - LANGSMITH_PROJECT=${LANGSMITH_PROJECT:-kb-assistant}
+      - LANGSMITH_TRACING=${LANGSMITH_TRACING:-true}
+      - LANGSMITH_API_KEY=${LANGSMITH_API_KEY:-}
+      - DEEPSEEK_API_KEY=${DEEPSEEK_API_KEY:?DEEPSEEK_API_KEY 未设置}
       - JWT_SECRET_KEY=${JWT_SECRET_KEY:?JWT_SECRET_KEY 未设置}
       - DEBUG=false
+      # 改这里即可临时开调试日志（DEBUG/INFO/WARNING/ERROR），无需改代码重建镜像
+      - LOG_LEVEL=${LOG_LEVEL:-INFO}
       # 容器之间用服务名 + 容器内端口，不经过宿主机
       - DATABASE_URL=postgresql+asyncpg://postgres:${POSTGRES_PASSWORD:?POSTGRES_PASSWORD 未设置}@pgvector:5432/kb
       - VECTOR_DB_URL=postgresql://postgres:${POSTGRES_PASSWORD:?POSTGRES_PASSWORD 未设置}@pgvector:5432/kb
@@ -94,10 +129,11 @@ services:
       - ./chroma_db:/app/chroma_db
       # 日志落盘：容器删除后仍保留在宿主机 ./logs
       - ./logs:/app/logs
+      # 模型不入镜像，运行时挂载：CI 不需要模型也能构建，换模型不必重建镜像
+      - ./local_model:/app/local_model:ro
+      - ./local_reranker:/app/local_reranker:ro
       # 时区跟随宿主机，避免日志时间差 8 小时
       - /etc/localtime:/etc/localtime:ro
-    env_file:
-      - ./.env
     healthcheck:
       # 打 /ready 而不是 /health：前者会检查 Redis 和 Postgres，
       # 后者只证明进程还能响应（永远 200），会让 depends_on 形同虚设
@@ -107,8 +143,19 @@ services:
       retries: 6
       start_period: 60s
 
+  # 压测工具：默认不启动，需要时 --profile load 才拉起
+  locust:
+    image: locustio/locust
+    profiles: ["load"]
+    ports:
+      - "127.0.0.1:8089:8089"
+    volumes:
+      - ./locustfile.py:/mnt/locust/locustfile.py:ro
+    command: ["-f", "/mnt/locust/locustfile.py", "--host", "http://app:8000"]
+
 volumes:
-  # 复用现有的命名卷，避免把学习数据/应用数据建成新卷
-  # 新机器首次部署前必须先执行：docker volume create demo_pgvector_data
+  # 由 Compose 管理（不再 external）：新环境 up 时自动创建，不需要手动 docker volume create
+  # 代价：新机器上是空库，数据需要用 pg_dump / pg_restore 单独导入
   pgvector_data:
-    external: true
+  # Redis 快照目录
+  redis_data:

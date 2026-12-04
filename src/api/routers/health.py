@@ -1,3 +1,5 @@
+import asyncio
+
 from fastapi import APIRouter, Request
 from fastapi.responses import JSONResponse
 from sqlalchemy import text
@@ -25,10 +27,12 @@ async def ready(request: Request) -> JSONResponse:
     redis_client = getattr(request.app.state, "redis_client", None)
     if redis_client is not None:
         try:
-            await redis_client.ping()
+            # 加超时：Redis 半死（TCP 通但不回包）时不要让就绪检查挂住
+            await asyncio.wait_for(redis_client.ping(), timeout=2)
             redis_ok = True
         except Exception:
-            logger.warning("[ready] redis ping 失败", exc_info=True)
+            # 健康检查每 10 秒一次，失败细节降到 debug，避免刷屏
+            logger.debug("[ready] redis ping 失败", exc_info=True)
 
     db_ok = False
     try:
@@ -36,9 +40,24 @@ async def ready(request: Request) -> JSONResponse:
             await conn.execute(text("SELECT 1"))
         db_ok = True
     except Exception:
-        logger.warning("[ready] 数据库检查失败", exc_info=True)
+        logger.debug("[ready] 数据库检查失败", exc_info=True)
 
     is_ready = has_graph and redis_ok and db_ok
+
+    # 只在“就绪 <-→ 未就绪”切换时打一条，避免每 10 秒刷一条同样的日志
+    last_state = getattr(request.app.state, "ready_state", None)
+    if is_ready != last_state:
+        request.app.state.ready_state = is_ready
+        if is_ready:
+            logger.info("[ready] 服务就绪")
+        else:
+            logger.warning(
+                "[ready] 服务未就绪 graph=%s redis=%s db=%s",
+                has_graph,
+                redis_ok,
+                db_ok,
+            )
+
     return JSONResponse(
         status_code=200 if is_ready else 503,
         content={

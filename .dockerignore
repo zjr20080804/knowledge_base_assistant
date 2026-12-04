@@ -12,3 +12,6 @@ test*.py
 .pytest_cache/
 .idea/
 .vscode/
+# 模型不入镜像（运行时挂载），排除后构建上下文从数 GB 降到几十 MB
+local_model/
+local_reranker/

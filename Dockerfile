@@ -2,23 +2,13 @@ FROM python:3.12-slim
 
 WORKDIR /app
 
-# ── 运行用户：容器默认以 root 运行，这里降到非特权用户 ──
-# 必须在所有 pip install 之后才能切换身份（安装需要写系统目录）
-RUN useradd -r -u 1000 -m -d /home/appuser appuser
-
-# ── 模型层：体积最大（reranker 约 2.2 GB）、几乎不变，放最前面 ──
-# 这样改依赖或改代码时，这些层永远命中缓存，不会每次重建。
-COPY local_model/ /app/local_model/
-
-# reranker 是可选的：默认不打包，需要时 --build-arg WITH_RERANK=true
-# 用 bind mount 从构建上下文取文件，避免 COPY→rm 那种“垃圾仍留在层里”的写法
-ARG WITH_RERANK=false
-RUN --mount=type=bind,source=local_reranker,target=/tmp/reranker \
-    if [ "$WITH_RERANK" = "true" ]; then \
-        cp -r /tmp/reranker /app/local_reranker; \
-    else \
-        mkdir -p /app/local_reranker; \
-    fi
+# ── 运行用户 + 模型目录 ──
+# 容器默认以 root 运行，这里降到非特权用户（pip 安装需要 root，所以放前面）
+# 模型不进镜像，由运行时挂载提供（见 docker-compose.yml 的 volumes）
+# 这里只建空目录，避免“挂载缺失”时路径不存在的怪异报错；
+# 真正的存在性校验由 src/rag_factory.py 在启动时完成（fail fast）
+RUN useradd -r -u 1000 -m -d /home/appuser appuser \
+ && mkdir -p /app/local_model /app/local_reranker
 
 # ── 依赖层：改 requirements 只重建从这里往后的层 ──
 COPY requirements.txt ./
@@ -30,7 +20,9 @@ RUN --mount=type=cache,target=/root/.cache/pip \
 ENV PIP_INDEX_URL=https://mirrors.ustc.edu.cn/pypi/simple
 
 # requirements.txt（带 hash 锁定）+ 补充依赖，合并成一条以减少层数
+# 注意：requirements.txt 是 hash 锁定的，pyproject 里有但没进锁文件的包必须在这里显式补
 # asyncpg              PostgreSQL 异步驱动
+# psycopg[binary]      psycopg3 驱动（src/retrieval/pg_vector.py 直接 import）
 # greenlet             SQLAlchemy asyncio 的必需依赖（属于可选 extra）
 # mcp / adapters       MCP 客户端
 # alembic              数据库迁移
@@ -38,6 +30,7 @@ RUN --mount=type=cache,target=/root/.cache/pip \
     pip install -r requirements.txt \
  && pip install \
         asyncpg==0.32.0 \
+        "psycopg[binary]==3.3.8" \
         pgvector==0.5.1 \
         greenlet==3.5.6 \
         mcp==1.30.0 \
@@ -50,9 +43,10 @@ COPY --chown=appuser:appuser mcp/ ./mcp/
 # ── 代码层：最常改，放最后 ──
 COPY --chown=appuser:appuser src/ ./src/
 
-# alembic 配置：不 COPY 进镜像的话，容器内执行迁移会报
-# "No config file 'alembic.ini' found"
+# alembic 配置与迁移脚本：不 COPY 进镜像的话，容器内执行迁移会报
+# "No config file 'alembic.ini' found" 或 "Path doesn't exist: /app/alembic"
 COPY --chown=appuser:appuser alembic.ini ./
+COPY --chown=appuser:appuser alembic/ ./alembic/
 
 # 注意：ENV 的 key 和 value 之间只能是空格或等号，不能两边都写。
 # 写成 "ENV HF_HUB_OFFLINE = 1" 会让值变成字符串 "= 1"，离线模式静默失效。
