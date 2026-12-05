@@ -155,6 +155,24 @@ services:
       - ./locustfile.py:/mnt/locust/locustfile.py:ro
     command: ["-f", "/mnt/locust/locustfile.py", "--host", "http://app:8000"]
 
+  # 外部探活：独立的监控进程，定时请求 /ready，异常时发通知
+  # 注意它只是“进程外”，整机/Docker 挂掉时它也一起挂 → 生产还需机器外探活（云拨测）
+  # 启动：docker compose --profile monitor up -d
+  uptime-kuma:
+    image: louislam/uptime-kuma:1
+    container_name: kb-uptime
+    profiles: ["monitor"]
+    ports:
+      - "127.0.0.1:3001:3001"
+    volumes:
+      - ./uptime-kuma:/app/data
+    restart: unless-stopped
+    logging:
+      driver: json-file
+      options:
+        max-size: "10m"
+        max-file: "3"
+
 volumes:
   # 由 Compose 管理（不再 external）：新环境 up 时自动创建，不需要手动 docker volume create
   # 代价：新机器上是空库，数据需要用 pg_dump / pg_restore 单独导入
