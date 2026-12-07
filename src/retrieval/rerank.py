@@ -22,7 +22,14 @@ class RerankRetriever:
         if self._model is None:
             from sentence_transformers import CrossEncoder
 
-            logger.info("加载重排模型: %s", self.model_path)
+            logger.info(
+                "reranker.load",
+                extra={
+                    "event": "lifecycle",
+                    "component": "reranker",
+                    "model_path": str(self.model_path),
+                },
+            )
             self._model = CrossEncoder(self.model_path, max_length=512)
         return self._model
 

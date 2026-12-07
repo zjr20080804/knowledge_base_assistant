@@ -5,6 +5,7 @@
 from __future__ import annotations
 
 import logging
+import time
 
 import numpy as np
 import psycopg
@@ -24,6 +25,7 @@ class PgVectorRetriever:
         self.k = k
 
     def invoke(self, question: str) -> list[Document]:
+        started = time.perf_counter()
         vector = np.asarray(self.embeddings.embed_query(question), dtype=np.float32)
 
         with psycopg.connect(self.conninfo, connect_timeout=5) as conn:
@@ -34,7 +36,19 @@ class PgVectorRetriever:
                 (vector, self.k),
             ).fetchall()
 
-        logger.debug("pgvector 检索到 %d 条", len(rows))
+        # 结构化：把“检索到几条、耗时多久”变成字段，便于统计和告警
+        logger.info(
+            "retrieval",
+            extra={
+                "event": "dependency",
+                "target": "postgres",
+                "op": "vector_search",
+                "table": self.table,
+                "rows": len(rows),
+                "top_k": self.k,
+                "latency_ms": round((time.perf_counter() - started) * 1000, 1),
+            },
+        )
         return [
             Document(page_content=content, metadata=metadata or {})
             for content, metadata in rows

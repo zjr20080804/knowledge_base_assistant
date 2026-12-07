@@ -57,7 +57,13 @@ async def _prepare_turn(graph, db, session, config: dict, question: str, image_u
     history = await load_messages(db, session.id)
     if history:
         logger.info(
-            f"Redis 无状态，从 PG 回填 {len(history)} 条历史 session_id={session.session_key}"
+            "chat.history_backfill",
+            extra={
+                "event": "chat.history_backfill",
+                "session_id": session.session_key,
+                "messages": len(history),
+                "reason": "redis_state_missing",
+            },
         )
     return {"messages": history + [user_message]}, len(history)
 
@@ -70,7 +76,17 @@ async def chat(
     current_user: CurrentUser = Depends(get_current_user),
     db: AsyncSession = Depends(get_db),
 ) -> ChatResponse:
-    logger.info(f"用户 {current_user.username} 提出问题  session_id: {req.session_id}")
+    logger.info(
+        "chat.request",
+        extra={
+            "event": "chat.request",
+            "stream": False,
+            "user_id": current_user.id,
+            "session_id": req.session_id,
+            "question_chars": len(req.question),
+            "has_image": bool(req.image_url),
+        },
+    )
     await limiter.check(f"rate_limit:user:{current_user.id}")
 
     session = await get_or_create_session(db, current_user.id, req.session_id, req.question)
@@ -86,7 +102,10 @@ async def chat(
             graph.ainvoke(initial_state, config), timeout=CHAT_TIMEOUT
         )
     except asyncio.TimeoutError:
-        logger.error(f"问答超时 session_id={req.session_id}")
+        logger.error(
+            "chat.timeout",
+            extra={"event": "chat.timeout", "session_id": req.session_id, "timeout_s": CHAT_TIMEOUT},
+        )
         raise RagServiceError("模型响应超时，请稍后重试")
 
     messages = result["messages"]
@@ -111,7 +130,17 @@ async def chat_stream(
     current_user: CurrentUser = Depends(get_current_user),
     db: AsyncSession = Depends(get_db),
 ):
-    logger.info(f"用户 {current_user.username} 发起了流式提问")
+    logger.info(
+        "chat.request",
+        extra={
+            "event": "chat.request",
+            "stream": True,
+            "user_id": current_user.id,
+            "session_id": req.session_id,
+            "question_chars": len(req.question),
+            "has_image": bool(req.image_url),
+        },
+    )
     await limiter.check(f"rate_limit:user:{current_user.id}")
 
     session = await get_or_create_session(db, current_user.id, req.session_id, req.question)
@@ -151,18 +180,28 @@ async def chat_stream(
                 async with AsyncSessionLocal() as db2:
                     await save_turn(db2, session_id, saved)
             except Exception:
-                logger.exception(f"流式入库失败 session_id={req.session_id}")
+                logger.exception(
+                    "chat.persist_failed",
+                    extra={"event": "chat.persist_failed", "session_id": req.session_id},
+                )
 
             if emitted == 0:
                 logger.warning(
-                    f"流式 0 帧输出 session_id={req.session_id}， "
-                    f"检查节点名是否仍为 {CHAT_NODE}、模型是否 streaming=True"
+                    "chat.empty_stream",
+                    extra={
+                        "event": "chat.empty_stream",
+                        "session_id": req.session_id,
+                        "chat_node": CHAT_NODE,
+                    },
                 )
             yield _sse({"type": "done"})
         except asyncio.CancelledError:
             raise
         except Exception:
-            logger.exception(f"流式生成失败 session_id={req.session_id}")
+            logger.exception(
+                "chat.stream_failed",
+                extra={"event": "chat.stream_failed", "session_id": req.session_id},
+            )
             yield _sse({"type": "error", "message": "生成中断，请重试"})
 
     return StreamingResponse(

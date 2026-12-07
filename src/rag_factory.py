@@ -17,6 +17,7 @@ from src.loader_splitter import load_split
 from src.model import embeddings
 from src.retrieval.pg_vector import PgVectorRetriever
 from src.retrieval.rerank import RerankRetriever
+from src.api.logger import logger
 
 
 def zh_bigram_tokens(text: str) -> list[str]:
@@ -62,11 +63,22 @@ class HybridRetriever:
 
 
 def build_retriever():
-    print("[factory] 加载文档...")
+    logger.info(
+        "loader.start",
+        extra={"event": "lifecycle", "stage": "startup", "component": "loader"},
+    )
     chunks = load_split()
 
     if VECTOR_BACKEND == "pg":
-        print(f"[factory] 使用 pgvector: {VECTOR_TABLE}")
+        logger.info(
+            "vectorstore.ready",
+            extra={
+                "event": "lifecycle",
+                "component": "vectorstore",
+                "backend": "pg",
+                "table": VECTOR_TABLE,
+            },
+        )
         vector_retriever = PgVectorRetriever(
             conninfo=VECTOR_DB_URL,
             embeddings=embeddings(),
@@ -74,12 +86,34 @@ def build_retriever():
             k=Retrieval_k,
         )
     else:
-        print("[factory] 加载/创建 Chroma 向量库...")
+        logger.info(
+            "vectorstore.load",
+            extra={
+                "event": "lifecycle",
+                "component": "vectorstore",
+                "backend": "chroma",
+                "action": "load_or_create",
+            },
+        )
         if not os.path.exists(vectorstore_dir):
-            print("  首次运行，正在创建向量库...")
+            logger.info(
+                "vectorstore.create",
+                extra={
+                    "event": "lifecycle",
+                    "component": "vectorstore",
+                    "action": "first_run_create",
+                },
+            )
             vectorstore = create_vectorstore(chunks)
         else:
-            print("  加载已有向量库...")
+            logger.info(
+                "vectorstore.load",
+                extra={
+                    "event": "lifecycle",
+                    "component": "vectorstore",
+                    "action": "load_existing",
+                },
+            )
             vectorstore = load_vectorstore()
         vector_retriever = vectorstore.as_retriever(search_kwargs={"k": Retrieval_k})
 
@@ -95,7 +129,10 @@ def build_retriever():
                 f"ENABLE_RERANK=true 但重排模型不存在: {rerank_model_dir}"
                 "（请用 WITH_RERANK=true 构建镜像，或挂载模型目录）"
             )
-        print("[factory] 启用重排")
+        logger.info(
+            "reranker.enabled",
+            extra={"event": "lifecycle", "component": "reranker", "enabled": True},
+        )
         retriever = RerankRetriever(
             retriever,
             model_path=str(rerank_model_dir),
@@ -103,5 +140,13 @@ def build_retriever():
             k=Retrieval_k,
         )
 
-    print("[factory] retriever 构建完成")
+    logger.info(
+        "retriever.ready",
+        extra={
+            "event": "lifecycle",
+            "component": "retriever",
+            "chunks": len(chunks),
+            "rerank": ENABLE_RERANK,
+        },
+    )
     return retriever, chunks

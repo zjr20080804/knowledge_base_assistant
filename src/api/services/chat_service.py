@@ -154,7 +154,14 @@ async def save_turn(
         try:
             session = await db.get(ChatSession, session_id)
             if session is None:
-                logger.warning(f"会话不存在，跳过入库 session_id={session_id}")
+                logger.warning(
+                    "chat.persist_skipped",
+                    extra={
+                        "event": "chat.persist_skipped",
+                        "session_id": session_id,
+                        "reason": "session_not_found",
+                    },
+                )
                 return 0
 
             count = await save_messages(db, session, messages)
@@ -164,11 +171,22 @@ async def save_turn(
             await db.rollback()
             if attempt >= retries:
                 logger.exception(
-                    f"消息入库失败（已重试 {retries} 次）session_id={session_id}"
+                    "chat.persist_failed",
+                    extra={
+                        "event": "chat.persist_failed",
+                        "session_id": session_id,
+                        "attempts": retries,
+                    },
                 )
                 return 0
             logger.warning(
-                f"消息入库失败，第 {attempt} 次重试 session_id={session_id}"
+                "chat.persist_retry",
+                extra={
+                    "event": "chat.persist_retry",
+                    "session_id": session_id,
+                    "attempt": attempt,
+                    "max_attempts": retries,
+                },
             )
             await asyncio.sleep(SAVE_RETRY_DELAY * attempt)
 

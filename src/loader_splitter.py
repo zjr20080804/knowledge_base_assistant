@@ -3,6 +3,8 @@ import src.config as cfg
 from langchain_text_splitters import RecursiveCharacterTextSplitter
 from langchain_community.document_loaders import DirectoryLoader, TextLoader
 
+from src.api.logger import logger
+
 def load_split():
     loader = DirectoryLoader(
         str(cfg.knowledge_dir),
@@ -18,6 +20,14 @@ def load_split():
         separators=["\n\n", "\n", "。", "！", "？", "；", "，", "、", " ", ""],
     )
     chunks = splitter.split_documents(docs)
-    print(f"切出了{len(chunks)}个文档")
+    logger.info(
+        "loader.split",
+        extra={
+            "event": "lifecycle",
+            "component": "loader",
+            "docs": len(docs),
+            "chunks": len(chunks),
+        },
+    )
     return chunks
 

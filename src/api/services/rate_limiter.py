@@ -23,5 +23,14 @@ class RateLimiter:
         current = await self.redis_client.eval(RATE_LIMIT_SCRIPT, 1, key, self.window_seconds)
 
         if current > self.max_requests:
-            logger.warning(f"触发限流: {key}, 当前次数: {current}")
+            logger.warning(
+                "chat.rate_limited",
+                extra={
+                    "event": "chat.rate_limited",
+                    "limit_key": key,
+                    "current": current,
+                    "max_requests": self.max_requests,
+                    "window_s": self.window_seconds,
+                },
+            )
             raise RateLimitError(f"每分钟最多请求 {self.max_requests} 次，请稍后再试")

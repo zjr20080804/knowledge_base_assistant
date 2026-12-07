@@ -62,4 +62,6 @@ RUN mkdir -p /app/logs /app/data /app/chroma_db \
 # 用数字 UID 而不是用户名：某些平台（如 OpenShift）会忽略镜像里的用户名
 USER 1000
 
-CMD ["uvicorn", "src.api.main:app", "--host", "0.0.0.0", "--port", "8000"]
+# --no-access-log：访问日志由应用中间件输出（结构化 JSON），
+# 关掉 uvicorn 自带的纯文本版本，避免两种格式混在一起
+CMD ["uvicorn", "src.api.main:app", "--host", "0.0.0.0", "--port", "8000", "--no-access-log"]

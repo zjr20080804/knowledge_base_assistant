@@ -159,7 +159,7 @@ services:
   # 注意它只是“进程外”，整机/Docker 挂掉时它也一起挂 → 生产还需机器外探活（云拨测）
   # 启动：docker compose --profile monitor up -d
   uptime-kuma:
-    image: louislam/uptime-kuma:1
+    image: louislam/uptime-kuma:2
     container_name: kb-uptime
     profiles: ["monitor"]
     ports:

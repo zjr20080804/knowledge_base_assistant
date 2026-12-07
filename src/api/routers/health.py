@@ -32,7 +32,11 @@ async def ready(request: Request) -> JSONResponse:
             redis_ok = True
         except Exception:
             # 健康检查每 10 秒一次，失败细节降到 debug，避免刷屏
-            logger.debug("[ready] redis ping 失败", exc_info=True)
+            logger.debug(
+                "health.redis_check_failed",
+                extra={"event": "health", "probe": "ready", "dependency": "redis"},
+                exc_info=True,
+            )
 
     db_ok = False
     try:
@@ -40,7 +44,11 @@ async def ready(request: Request) -> JSONResponse:
             await conn.execute(text("SELECT 1"))
         db_ok = True
     except Exception:
-        logger.debug("[ready] 数据库检查失败", exc_info=True)
+        logger.debug(
+            "health.db_check_failed",
+            extra={"event": "health", "probe": "ready", "dependency": "postgres"},
+            exc_info=True,
+        )
 
     is_ready = has_graph and redis_ok and db_ok
 
@@ -49,13 +57,21 @@ async def ready(request: Request) -> JSONResponse:
     if is_ready != last_state:
         request.app.state.ready_state = is_ready
         if is_ready:
-            logger.info("[ready] 服务就绪")
+            logger.info(
+                "health.ready",
+                extra={"event": "health", "probe": "ready", "status": "up"},
+            )
         else:
             logger.warning(
-                "[ready] 服务未就绪 graph=%s redis=%s db=%s",
-                has_graph,
-                redis_ok,
-                db_ok,
+                "health.not_ready",
+                extra={
+                    "event": "health",
+                    "probe": "ready",
+                    "status": "down",
+                    "graph": has_graph,
+                    "redis": redis_ok,
+                    "db": db_ok,
+                },
             )
 
     return JSONResponse(
