@@ -14,6 +14,7 @@ import logging
 import os
 import sys
 from datetime import datetime
+from logging.handlers import RotatingFileHandler
 
 from src.api.context import get_request_id
 from src.config import root_dir
@@ -99,7 +100,14 @@ def setup_logging(level: int | None = None) -> None:
     console_handler.setFormatter(formatter)
     console_handler.addFilter(request_filter)
 
-    file_handler = logging.FileHandler(LOG_FILE, encoding="utf-8")
+    # 单文件 10MB × (当前 + 2 个备份) = 上限约 30MB，和 docker json-file 的
+    # 10m × 3 对齐：两边都不会无限增长，磁盘占用可预估
+    file_handler = RotatingFileHandler(
+        LOG_FILE,
+        maxBytes=10 * 1024 * 1024,
+        backupCount=2,
+        encoding="utf-8",
+    )
     file_handler.setFormatter(formatter)
     file_handler.addFilter(request_filter)
 

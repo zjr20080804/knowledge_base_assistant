@@ -1,12 +1,42 @@
 name: Build Docker Image
 
+# 触发方式：
+#   1) push main          → 开发构建（只打 sha + latest）
+#   2) push v* tag        → 正式发版（sha + 版本号 + latest），版本号从 tag 名解析
+#   3) workflow_dispatch  → 网页手动触发
 on:
   push:
     branches: [main]
+    tags: ['v*']
   workflow_dispatch:
 
+# 同一分支/同一 tag 的重复运行，取消旧的那次（避免并发构建互相覆盖缓存）
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
 jobs:
+  # ---------- 第 1 道门：语法检查（10 秒，不装依赖） ----------
+  lint:
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Compile all Python files
+        # 只做语法检查：不执行代码、不连数据库、不加载模型
+        # 用官方 slim 镜像，省掉 setup-python 的下载时间
+        run: |
+          docker run --rm \
+            -v "$PWD":/src -w /src \
+            python:3.12-slim \
+            python -m compileall -q src
+
+  # ---------- 第 2 道门：构建 + 推送 + 扫描 ----------
   build:
+    needs: lint
     runs-on: ubuntu-latest
     permissions:
       contents: read
@@ -25,14 +55,48 @@ jobs:
           username: ${{ github.actor }}
           password: ${{ secrets.GITHUB_TOKEN }}
 
+      - name: Compute image tags
+        # 分支推送：sha + latest
+        # tag 推送（v1.2.3）：sha + 1.2.3 + latest
+        id: meta
+        run: |
+          REPO="ghcr.io/${{ github.repository }}"
+          if [ "${GITHUB_REF_TYPE}" = "tag" ]; then
+            VERSION="${GITHUB_REF_NAME#v}"
+          else
+            VERSION=""
+          fi
+
+          {
+            echo "tags<<EOF"
+            echo "${REPO}:${GITHUB_SHA}"
+            if [ -n "${VERSION}" ]; then
+              echo "${REPO}:${VERSION}"
+            fi
+            echo "${REPO}:latest"
+            echo "EOF"
+          } >> "$GITHUB_OUTPUT"
+
+          echo "version=${VERSION:-dev}" >> "$GITHUB_OUTPUT"
+          echo "resolved tags:"
+          sed -n '/^tags<</,/^EOF/p' "$GITHUB_OUTPUT" || true
+
       - name: Build and push
         uses: docker/build-push-action@v5
         with:
           context: .
           push: true
-          tags: |
-            ghcr.io/${{ github.repository }}:${{ github.sha }}
-            ghcr.io/${{ github.repository }}:0.1.0
-            ghcr.io/${{ github.repository }}:latest
+          tags: ${{ steps.meta.outputs.tags }}
           cache-from: type=gha
           cache-to: type=gha,mode=max
+
+      - name: Scan image for vulnerabilities
+        # exit-code 0 = 只报告不阻断：先看几轮扫描结果，再决定是否改成 1
+        # ignore-unfixed = 只报"有修复版本"的漏洞，避免一堆无解的噪音
+        uses: aquasecurity/trivy-action@0.28.0
+        with:
+          image-ref: ghcr.io/${{ github.repository }}:${{ github.sha }}
+          format: table
+          severity: HIGH,CRITICAL
+          ignore-unfixed: true
+          exit-code: '0'

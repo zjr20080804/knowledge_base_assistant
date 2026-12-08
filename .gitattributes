@@ -1,0 +1,8 @@
+# Shell scripts must keep LF endings: a CRLF shebang breaks "bad interpreter" on Linux.
+*.sh text eol=lf
+
+# Windows-side scripts and docs can use the platform default.
+*.ps1 text
+*.yml text
+*.yaml text
+*.md text

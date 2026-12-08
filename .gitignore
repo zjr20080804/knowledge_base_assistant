@@ -13,6 +13,9 @@ chroma_db/
 # 探活服务的本地数据（配置与历史，属于运行时状态）
 uptime-kuma/
 
+# 部署记录（服务器本地文件，不入库）
+deploy-history.log
+
 # 备份产物（正常应放在项目外，这里兜底防止误提交）
 backups/
 *.dump
