@@ -33,6 +33,10 @@ param(
 
 $ErrorActionPreference = 'Stop'
 
+# docker logs 输出的是 UTF-8 字节，而 Windows 控制台默认代码页常是 GBK(936)
+# 不显式指定的话，中文会显示成“涓氬姟寮傚父”这种乱码
+[Console]::OutputEncoding = [System.Text.Encoding]::UTF8
+
 $repoRoot = (Resolve-Path (Join-Path $PSScriptRoot '..')).Path
 
 $dockerArgs = @('compose', 'logs', $Service, '--no-log-prefix')

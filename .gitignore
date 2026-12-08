@@ -16,6 +16,10 @@ uptime-kuma/
 # 部署记录（服务器本地文件，不入库）
 deploy-history.log
 
+# 漏洞扫描报告（本地生成，体积约 1MB）
+trivy.json
+trivy-report.*
+
 # 备份产物（正常应放在项目外，这里兜底防止误提交）
 backups/
 *.dump

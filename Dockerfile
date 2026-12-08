@@ -35,7 +35,14 @@ RUN --mount=type=cache,target=/root/.cache/pip \
         greenlet==3.5.6 \
         mcp==1.30.0 \
         langchain-mcp-adapters==0.3.2 \
-        alembic==1.20.1
+        alembic==1.20.1 \
+        aiohttp==3.14.4 \
+        pyasn1==0.6.5 \
+        soupsieve==4.0.0 \
+        certifi==2026.10.18 \
+        filelock==4.2.1 \
+        nbconvert==7.17.2 \
+        oauthlib==4.0.1
 
 # ── 工具层：MCP 文件服务器 ──
 COPY --chown=appuser:appuser mcp/ ./mcp/

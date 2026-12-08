@@ -126,6 +126,10 @@ services:
       - VECTOR_BACKEND=pg
       - VECTOR_TABLE=kb_chunks_app
       - ENABLE_RERANK=false
+      # 压掉第三方库直接 print 到 stdout 的噪音（这些行不是 JSON，会破坏日志解析）
+      - TRANSFORMERS_VERBOSITY=error
+      - HF_HUB_DISABLE_PROGRESS_BARS=1
+      - TQDM_DISABLE=1
     volumes:
       - ./data:/app/data
       - ./chroma_db:/app/chroma_db

@@ -23,7 +23,7 @@ jobs:
       contents: read
     steps:
       - name: Checkout
-        uses: actions/checkout@v4
+        uses: actions/checkout@v5
 
       - name: Compile all Python files
         # 只做语法检查：不执行代码、不连数据库、不加载模型
@@ -43,7 +43,7 @@ jobs:
       packages: write
     steps:
       - name: Checkout
-        uses: actions/checkout@v4
+        uses: actions/checkout@v5
 
       - name: Set up Docker Buildx
         uses: docker/setup-buildx-action@v3
@@ -87,16 +87,21 @@ jobs:
           context: .
           push: true
           tags: ${{ steps.meta.outputs.tags }}
+          # 每次构建都重新解析基础镜像 tag：能自动拿到 python:3.12-slim 的安全补丁
+          # 代价是牺牲一点可复现性；要严格可复现就改成 FROM ...@sha256:...
+          pull: true
           cache-from: type=gha
           cache-to: type=gha,mode=max
 
       - name: Scan image for vulnerabilities
         # exit-code 0 = 只报告不阻断：先看几轮扫描结果，再决定是否改成 1
         # ignore-unfixed = 只报"有修复版本"的漏洞，避免一堆无解的噪音
-        uses: aquasecurity/trivy-action@0.28.0
+        # skip-files = 跳过包内自带的 SBOM 文件（selenium 的 .cdx.json 会被误判成 cargo 项目）
+        uses: aquasecurity/trivy-action@v0.36.0
         with:
           image-ref: ghcr.io/${{ github.repository }}:${{ github.sha }}
           format: table
           severity: HIGH,CRITICAL
           ignore-unfixed: true
+          skip-files: "**/*.cdx.json"
           exit-code: '0'
