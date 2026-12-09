@@ -42,7 +42,18 @@ RUN --mount=type=cache,target=/root/.cache/pip \
         certifi==2026.10.18 \
         filelock==4.2.1 \
         nbconvert==7.17.2 \
-        oauthlib==4.0.1
+        oauthlib==4.0.1 \
+        fastembed
+
+# 构建期就把 ONNX embedding 模型打进镜像（约 120MB）：
+# 运行时不联网、启动更快，2G 内存的机器也不会因为加载 torch 而 OOM
+ENV HF_ENDPOINT=https://hf-mirror.com
+RUN python -c "from fastembed import TextEmbedding; TextEmbedding(model_name='BAAI/bge-small-zh-v1.5', cache_dir='/opt/fastembed')"
+# 上面这步以 root 写入，而容器以 uid 1000 运行：
+# 不改属主的话，hf_hub 运行时想更新 trees/*.json 会报
+# "Ignoring corrupted tree cache file ... Permission denied"，每次启动一条 WARNING
+RUN chown -R 1000:1000 /opt/fastembed
+ENV FASTEMBED_CACHE_PATH=/opt/fastembed
 
 # ── 工具层：MCP 文件服务器 ──
 COPY --chown=appuser:appuser mcp/ ./mcp/
