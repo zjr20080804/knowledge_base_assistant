@@ -24,7 +24,7 @@ export IMAGE_TAG
 READY_URL="${READY_URL:-http://127.0.0.1:8000/ready}"
 WAIT_TIMEOUT="${WAIT_TIMEOUT:-180}"
 HISTORY_FILE="${HISTORY_FILE:-deploy-history.log}"
-IMAGE_REPO="ghcr.io/zjr20080804/demo"
+IMAGE_REPO="ghcr.io/zjr20080804/knowledge_base_assistant"
 
 log() { printf '[deploy %s] %s\n' "$(date -u +%Y-%m-%dT%H:%M:%SZ)" "$*"; }
 
