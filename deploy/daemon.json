@@ -1,0 +1,13 @@
+{
+  "_comment": "Docker 守护进程配置模板。装好后 cp 到 /etc/docker/daemon.json，再 systemctl restart docker",
+  "_note": "registry-mirrors 用于加速 Docker Hub 拉取；ghcr.io 的镜像不走这里。国内公共镜像站经常失效，以实测为准。",
+  "registry-mirrors": [
+    "https://docker.m.daocloud.io",
+    "https://docker.1panel.live"
+  ],
+  "log-driver": "json-file",
+  "log-opts": {
+    "max-size": "10m",
+    "max-file": "3"
+  }
+}

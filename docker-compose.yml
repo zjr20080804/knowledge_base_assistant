@@ -63,7 +63,7 @@ services:
   # 复用 app 的镜像，只是换掉 command；不额外引入镜像
   migrate:
     # 镜像名必须和 CI 推送的一致：ghcr.io/<github.repository>，即仓库名而不是“demo”
-    image: ghcr.io/zjr20080804/knowledge_base_assistant:${IMAGE_TAG:-0.1.0}
+    image: ghcr.io/zjr20080804/knowledge_base_assistant:${IMAGE_TAG:-latest}
     container_name: kb-migrate
     depends_on:
       pgvector:
@@ -83,7 +83,7 @@ services:
   app:
     build:
       context: .
-    image: ghcr.io/zjr20080804/knowledge_base_assistant:${IMAGE_TAG:-0.1.0}
+    image: ghcr.io/zjr20080804/knowledge_base_assistant:${IMAGE_TAG:-latest}
     container_name: kb-app
     # init：注入 tini 当 PID 1，回收 MCP 子进程的僵尸并转发信号
     init: true
@@ -98,12 +98,15 @@ services:
         # 迁移成功（退出码 0）后才启动应用
         condition: service_completed_successfully
     ports:
-      - "8000:8000"
+      # 只绑回环：对外统一走 Nginx 反代（TLS 在反代终结）
+      - "127.0.0.1:${APP_PORT:-8000}:8000"
     restart: unless-stopped
     deploy:
       resources:
         limits:
-          memory: 4G
+          # 默认 4G（开发机）；2G 服务器上通过 APP_MEMORY_LIMIT 调小，
+          # 让内核先杀容器而不是整机 OOM（否则会连带 Redis/Postgres 一起挂）
+          memory: ${APP_MEMORY_LIMIT:-1.6G}
     logging:
       driver: json-file
       options:

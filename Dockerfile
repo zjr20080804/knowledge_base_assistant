@@ -55,6 +55,13 @@ RUN python -c "from fastembed import TextEmbedding; TextEmbedding(model_name='BA
 RUN chown -R 1000:1000 /opt/fastembed
 ENV FASTEMBED_CACHE_PATH=/opt/fastembed
 
+# tiktoken 的 BPE 词表同样在“导入时”下载（src/tools.py 顶部就调用了 get_encoding）。
+# 不预置的话：容器一启动就要联网，断网/代理异常时整个服务起不来。
+# 这里在构建期下载一次，运行期直接读本地缓存。
+ENV TIKTOKEN_CACHE_DIR=/opt/tiktoken
+RUN python -c "import tiktoken; tiktoken.get_encoding('cl100k_base')" \
+ && chown -R 1000:1000 /opt/tiktoken
+
 # ── 工具层：MCP 文件服务器 ──
 COPY --chown=appuser:appuser mcp/ ./mcp/
 
